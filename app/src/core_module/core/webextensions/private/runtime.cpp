@@ -290,8 +290,11 @@ RuntimeImpl::script_source_for_extension(WebExtension* extension)
         const manifest = implementations["Runtime.getManifest"]();
         return manifest && typeof manifest.version === "string" ? manifest.version : "";
     };
+    // Chrome treats "/a.html" and "a.html" alike; a leading slash must not
+    // produce "scheme://id//a.html", which then fails URL comparisons.
     implementations["Runtime.getURL"] = (context) =>
-        ")v2runtime" << scheme << R"v2runtime(://)v2runtime" << id << R"v2runtime(/" + context.args.path;
+        ")v2runtime" << scheme << R"v2runtime(://)v2runtime" << id << R"v2runtime(/"
+            + String(context.args.path === undefined ? "" : context.args.path).replace(/^\/+/, "");
     implementations["Runtime.getFrameId"] = () => 0;
 
     implementations["Runtime.connect"] = (context) => {

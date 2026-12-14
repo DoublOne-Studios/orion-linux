@@ -25,8 +25,10 @@ ExtensionImpl::script_source_for_extension(WebExtension* extension)
         window.__bridge_v2__ ? window.__bridge_v2__.lastError : null;
     implementations["Extension.inIncognitoContext"] = () => )v2extension"
         << (in_incognito_context ? "true" : "false") << R"v2extension(;
+    // As runtime.getURL: a leading slash in path is dropped.
     implementations["Extension.getURL"] = (context) =>
-        ")v2extension" << scheme << R"v2extension(://)v2extension" << id << R"v2extension(/" + context.args.path;
+        ")v2extension" << scheme << R"v2extension(://)v2extension" << id << R"v2extension(/"
+            + String(context.args.path === undefined ? "" : context.args.path).replace(/^\/+/, "");
 
     // Window objects cannot cross the native JSON bridge. Expose the local
     // extension view when it matches the requested type; other live views
