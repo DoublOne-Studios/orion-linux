@@ -20,6 +20,7 @@ namespace {
         std::filesystem::path path;
         int index;
         orion::DownloadDestinationCallback cb;
+        bool created_directory = false;
     };
 }
 
@@ -38,15 +39,51 @@ file_creation_callback(GObject* file, GAsyncResult* result, gpointer user_data)
     //on 
     orion::gtk::GObjectPtr stream(G_OBJECT(g_file_create_finish(G_FILE(file), result, &err)));
 
+    // find_valid_target handed us its reference to the file
+    defer([file]{ g_object_unref(file); });
+
     if(err)
     {
         defer([err]{ g_error_free(err); });
-        data->index ++;
-        find_valid_target(data);
+
+        if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_EXISTS))
+        {
+            // Name taken: try the next "(n)" suffix.
+            data->index ++;
+            find_valid_target(data);
+        }
+        else if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_FOUND) && !data->created_directory)
+        {
+            // The download folder does not exist yet (fresh account, or the
+            // user deleted it). Create it once and try the same name again.
+            data->created_directory = true;
+            if (g_mkdir_with_parents(data->path.c_str(), 0755) == 0)
+            {
+                orion::log_info("created download folder \"%s\"", data->path.c_str());
+                find_valid_target(data);
+            }
+            else
+            {
+                orion::log_error("cannot create download folder \"%s\": %s", data->path.c_str(), g_strerror(errno));
+                data->cb(false, "");
+                delete data;
+            }
+        }
+        else
+        {
+            // Any other error (permissions, read-only, full disk) will not go
+            // away with another file name.
+            orion::log_error("cannot create download file in \"%s\": %s", data->path.c_str(), err->message);
+            data->cb(false, "");
+            delete data;
+        }
     }
     else
     {
-        data->cb(true, g_file_get_path(G_FILE(file)));
+        char* path = g_file_get_path(G_FILE(file));
+        std::string path_str = path ? path : "";
+        g_free(path);
+        data->cb(true, path_str);
         delete data;
     }
 }
