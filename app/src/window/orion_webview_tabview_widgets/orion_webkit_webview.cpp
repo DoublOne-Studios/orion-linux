@@ -279,6 +279,34 @@ handle_tls_certificate_flags(GTlsCertificateFlags flags)
 
 //Start of webviews virtual methods =====================================
 
+// Schemes without an authority that belong to another application (for
+// example mailto:). file:, orion: and extension schemes are loaded by the
+// browser itself and must not trigger the "Open in external application?"
+// prompt.
+static bool
+is_external_app_scheme(orion::Uri::Scheme scheme)
+{
+    using S = orion::Uri::Scheme;
+    switch (scheme) {
+        case S::mailto:
+        case S::ftp:
+            return true;
+        case S::empty:
+        case S::unknown:
+        case S::http:
+        case S::https:
+        case S::file:
+        case S::orion:
+        case S::chrome_extension:
+        case S::moz_extension:
+        case S::unsupported_extension:
+        case S::extension_proxy:
+        case S::gresource_font:
+            return false;
+    }
+    return false;
+}
+
 static void
 launch_external_uri(const std::string& uri, GtkWidget* parent_window)
 {
@@ -909,7 +937,7 @@ orion_webkit_webview_decide_policy_navigation(WebKitWebView* self, WebKitPolicyD
         // unknown schemes (about:, javascript:, data:, …) are left to WebKit.
         auto known = orion::Uri::parse_strict(new_uri).known_scheme();
 
-        if (known != orion::Uri::Scheme::unknown && known != orion::Uri::Scheme::empty)
+        if (is_external_app_scheme(known))
         {
             std::string website = orion::Uri::parse_strict(current_uri ? current_uri : "").authority();
 
@@ -1939,8 +1967,7 @@ orion_webkit_webview_ready_to_show(WebKitWebView* web_view)
     {
         std::string req_domain = orion::Uri::parse_strict(request_uri.c_str()).authority();
         auto req_scheme = orion::Uri::parse_strict(request_uri.c_str()).known_scheme();
-        using S = orion::Uri::Scheme;
-        if (req_domain.empty() && req_scheme != S::unknown && req_scheme != S::empty) {
+        if (req_domain.empty() && is_external_app_scheme(req_scheme)) {
             std::string website = domain;
 
             global_core_api->get_setting_or_default(
