@@ -288,6 +288,7 @@ target_compile_options(${APPLICATION_COMMAND}
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4>=4.18)
+pkg_check_modules(GTK4_UNIX_PRINT REQUIRED IMPORTED_TARGET gtk4-unix-print) # GtkPrinter, to find the "Print to File" printer
 pkg_check_modules(LIBADWAITA1 REQUIRED IMPORTED_TARGET libadwaita-1>=1.7)
 pkg_check_modules(LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1)
 pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
@@ -325,6 +326,7 @@ add_dependencies(${APPLICATION_COMMAND} webextensions)
 
 target_link_libraries(${APPLICATION_COMMAND}
     PRIVATE PkgConfig::GTK4
+    PRIVATE PkgConfig::GTK4_UNIX_PRINT
     PRIVATE PkgConfig::LIBADWAITA1
     PRIVATE PkgConfig::LIBSECRET
     PRIVATE PkgConfig::FONTCONFIG

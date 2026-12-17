@@ -5,6 +5,7 @@
 #include <iostream>
 #include <filesystem>
 #include <adwaita.h>
+#include <gtk/gtkunixprint.h>
 #include <glib/gi18n.h>
 #include <regex>
 #include <rfl.hpp>
@@ -1179,10 +1180,54 @@ save_page(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 	g_object_unref(file_dialog);
 }
 
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+static WebKitWebView*
+current_web_view(MainWindow* win)
+{
+    OrionWebviewTabContent* content = orion_webview_tab_view_get_current_tab_content(
+        main_window_get_webview_tab_view(win));
+    if (!content) return nullptr;
+    // Print what the user sees, which is the reader mode view while reader mode is on.
+    return orion_webview_tab_content_get_displayed_webview(content);
+}
+
+struct FilePrinterSearch {
+    std::string name;
+};
+
+// GTK localizes the name of its file printer ("Print to File"), and WebKit finds
+// the printer by exact name, so ask GTK for the real name instead of hard-coding it.
+// The file backend is the only virtual printer that takes PDF.
+// shortcut: GtkPrinter is deprecated since GTK 4.10 and has no replacement for this, drop once WebKitGTK offers one.
+static std::string
+find_file_printer_name()
+{
+    FilePrinterSearch search;
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    gtk_enumerate_printers([](GtkPrinter* printer, gpointer data) -> gboolean {
+        if (!gtk_printer_is_virtual(printer) || !gtk_printer_accepts_pdf(printer)) return FALSE;
+        static_cast<FilePrinterSearch*>(data)->name = gtk_printer_get_name(printer);
+        return TRUE; // stop
+    }, &search, nullptr, TRUE);
+    G_GNUC_END_IGNORE_DEPRECATIONS
+    return search.name;
+}
+
+static void
+on_print_operation_failed(WebKitPrintOperation* operation, GError* error, gpointer)
+{
+    orion::log_error("print failed: %s", error ? error->message : "unknown error");
+}
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+
 static void
 on_export_as_pdf_ready(GObject* source_object, GAsyncResult* result, gpointer data)
 {
 	orion::log_info("on_export_as_pdf_ready()");
+
+    // data is a heap-allocated weak ref to the web view to export
+    auto* web_view_weak = static_cast<orion::gtk::WeakRefWrapper*>(data);
+    defer([web_view_weak]{ delete web_view_weak; });
 
 	GError* error_ptr = NULL;
 
@@ -1191,24 +1236,63 @@ on_export_as_pdf_ready(GObject* source_object, GAsyncResult* result, gpointer da
 	if (error_ptr != NULL) {
 		if (error_ptr->code == GTK_DIALOG_ERROR_DISMISSED) {
 			orion::log_info("on_export_as_pdf_ready: user dismissed the dialog by clicking Cancel button");
-		}
-		orion::log_error("on_export_as_pdf_ready: failed to save file: %s (GError code %d)", error_ptr->message, error_ptr->code);
+		} else {
+		    orion::log_error("on_export_as_pdf_ready: failed to save file: %s (GError code %d)", error_ptr->message, error_ptr->code);
+        }
 		g_error_free(error_ptr);
 	}
 
-	if (file != NULL) {
-		orion::log_info("on_export_as_pdf_ready: %s", g_file_peek_path(file));
-		g_object_unref(file);
-	}
+	if (file == NULL) return;
+    defer([file]{ g_object_unref(file); });
+    orion::log_info("on_export_as_pdf_ready: %s", g_file_peek_path(file));
+
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    auto web_view_strong = web_view_weak->lock();
+    if (!web_view_strong) return;
+
+    // Print silently to GTK's file printer with PDF output.
+    std::string printer_name = find_file_printer_name();
+    if (printer_name.empty()) {
+        orion::log_error("on_export_as_pdf_ready: GTK has no file printer, trying the English name");
+        printer_name = "Print to File";
+    }
+    char* uri = g_file_get_uri(file);
+    GtkPrintSettings* settings = gtk_print_settings_new();
+    gtk_print_settings_set_printer(settings, printer_name.c_str());
+    gtk_print_settings_set(settings, GTK_PRINT_SETTINGS_OUTPUT_URI, uri);
+    gtk_print_settings_set(settings, GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
+    g_free(uri);
+
+    WebKitPrintOperation* operation = webkit_print_operation_new(WEBKIT_WEB_VIEW(web_view_strong.get()));
+    webkit_print_operation_set_print_settings(operation, settings);
+    g_signal_connect(operation, "failed", G_CALLBACK(on_print_operation_failed), NULL);
+    webkit_print_operation_print(operation);
+    g_object_unref(operation);
+    g_object_unref(settings);
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 }
 
 void
 export_as_pdf(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
     MainWindow* win = MAIN_WINDOW(user_data);
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    WebKitWebView* web_view = current_web_view(win);
+    if (!web_view) return;
+
 	auto file_dialog = gtk_file_dialog_new();
-	gtk_file_dialog_save(file_dialog, GTK_WINDOW(win), NULL, on_export_as_pdf_ready, NULL);
+    const char* title = webkit_web_view_get_title(web_view);
+    std::string name = (title && *title) ? title : "page";
+    for (char& c : name) {
+        if (c == '/' || c == '\\') c = '-';
+    }
+    name += ".pdf";
+    gtk_file_dialog_set_initial_name(file_dialog, name.c_str());
+
+	gtk_file_dialog_save(file_dialog, GTK_WINDOW(win), NULL, on_export_as_pdf_ready,
+        new orion::gtk::WeakRefWrapper(web_view));
 	g_object_unref(file_dialog);
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 }
 
 static void
@@ -1803,9 +1887,17 @@ void
 print(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
     MainWindow* win = MAIN_WINDOW(user_data);
-	auto print_dialog = gtk_print_dialog_new();
-	gtk_print_dialog_setup(print_dialog, GTK_WINDOW(win), NULL, NULL, NULL); // TODO: fill callback
-	g_object_unref(print_dialog);
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    WebKitWebView* web_view = current_web_view(win);
+    if (!web_view) return;
+
+    // Same path as window.print(): WebKit renders the page into the GTK
+    // print dialog the user confirms.
+    WebKitPrintOperation* operation = webkit_print_operation_new(web_view);
+    g_signal_connect(operation, "failed", G_CALLBACK(on_print_operation_failed), NULL);
+    webkit_print_operation_run_dialog(operation, GTK_WINDOW(win));
+    g_object_unref(operation);
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 }
 
 void
