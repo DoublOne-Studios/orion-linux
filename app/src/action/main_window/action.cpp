@@ -5,6 +5,7 @@
 #include <iostream>
 #include <filesystem>
 #include <adwaita.h>
+#include <gtk/gtkunixprint.h>
 #include <glib/gi18n.h>
 #include <regex>
 #include <rfl.hpp>
@@ -1186,7 +1187,30 @@ current_web_view(MainWindow* win)
     OrionWebviewTabContent* content = orion_webview_tab_view_get_current_tab_content(
         main_window_get_webview_tab_view(win));
     if (!content) return nullptr;
-    return orion_webview_tab_content_get_webview(content);
+    // Print what the user sees, which is the reader mode view while reader mode is on.
+    return orion_webview_tab_content_get_displayed_webview(content);
+}
+
+struct FilePrinterSearch {
+    std::string name;
+};
+
+// GTK localizes the name of its file printer ("Print to File"), and WebKit finds
+// the printer by exact name, so ask GTK for the real name instead of hard-coding it.
+// The file backend is the only virtual printer that takes PDF.
+// shortcut: GtkPrinter is deprecated since GTK 4.10 and has no replacement for this, drop once WebKitGTK offers one.
+static std::string
+find_file_printer_name()
+{
+    FilePrinterSearch search;
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    gtk_enumerate_printers([](GtkPrinter* printer, gpointer data) -> gboolean {
+        if (!gtk_printer_is_virtual(printer) || !gtk_printer_accepts_pdf(printer)) return FALSE;
+        static_cast<FilePrinterSearch*>(data)->name = gtk_printer_get_name(printer);
+        return TRUE; // stop
+    }, &search, nullptr, TRUE);
+    G_GNUC_END_IGNORE_DEPRECATIONS
+    return search.name;
 }
 
 static void
@@ -1226,10 +1250,15 @@ on_export_as_pdf_ready(GObject* source_object, GAsyncResult* result, gpointer da
     auto web_view_strong = web_view_weak->lock();
     if (!web_view_strong) return;
 
-    // Print silently to GTK's "Print to File" backend with PDF output.
+    // Print silently to GTK's file printer with PDF output.
+    std::string printer_name = find_file_printer_name();
+    if (printer_name.empty()) {
+        orion::log_error("on_export_as_pdf_ready: GTK has no file printer, trying the English name");
+        printer_name = "Print to File";
+    }
     char* uri = g_file_get_uri(file);
     GtkPrintSettings* settings = gtk_print_settings_new();
-    gtk_print_settings_set_printer(settings, "Print to File");
+    gtk_print_settings_set_printer(settings, printer_name.c_str());
     gtk_print_settings_set(settings, GTK_PRINT_SETTINGS_OUTPUT_URI, uri);
     gtk_print_settings_set(settings, GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
     g_free(uri);

@@ -3909,6 +3909,16 @@ orion_webview_tab_content_get_webview(OrionWebviewTabContent* content)
     return ORION_WEBVIEW_TAB_CONTENT(content)->content_webview;
 }
 
+// The view the user sees: the reader mode view while reader mode is on, otherwise the page view.
+// Used for printing, where the original page would give a different document.
+WebKitWebView*
+orion_webview_tab_content_get_displayed_webview(OrionWebviewTabContent* content)
+{
+    OrionWebviewTabContent* self = ORION_WEBVIEW_TAB_CONTENT(content);
+    if (self->reader_mode_is_shown && self->reader_mode_webview) return self->reader_mode_webview;
+    return self->content_webview;
+}
+
 const std::unordered_set<std::string>&
 orion_webview_tab_content_get_current_page_resource_domains(OrionWebviewTabContent* content)
 {
