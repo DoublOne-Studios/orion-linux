@@ -115,7 +115,9 @@ add_custom_target(flatpak-export ALL
         #--filesystem=xdg-run/gvfsd
         # Epiphany sets this to --filesystem=xdg-download (--filesystem=host is too permissive).
         # ~/.var/app/${APPLICATION_ID}/ directory should remain accessible.
-        --filesystem=xdg-download
+        # :create makes Flatpak create ~/Downloads when it is missing; without it the
+        # folder is not shared with the sandbox and every download fails.
+        --filesystem=xdg-download:create
         # Epiphany sets this to --device=dri
         --device=all
         #--env=XDG_CURRENT_DESKTOP=GNOME # webcam access attempt
