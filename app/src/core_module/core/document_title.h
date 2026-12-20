@@ -31,12 +31,17 @@ pdf_file_name_from_uri(std::string_view uri)
 {
     constexpr std::string_view viewer = "webkit-pdfjs-viewer://";
     if(uri.substr(0, viewer.size()) == viewer) {
-        size_t f = uri.find("file=");
-        if(f == std::string_view::npos) return "";
-        std::string_view rest = uri.substr(f + 5);
-        size_t amp = rest.find('&');
-        if(amp != std::string_view::npos) rest = rest.substr(0, amp);
-        return pdf_file_name_from_uri(detail::percent_decode(rest));
+        size_t q = uri.find_first_of("?#");
+        if(q == std::string_view::npos || uri[q] != '?') return "";
+        std::string_view query = uri.substr(q + 1);
+        query = query.substr(0, query.find('#'));
+        while(!query.empty()) {
+            size_t amp = query.find('&');
+            std::string_view param = query.substr(0, amp);
+            query = amp == std::string_view::npos ? std::string_view() : query.substr(amp + 1);
+            if(param.substr(0, 5) == "file=") return pdf_file_name_from_uri(detail::percent_decode(param.substr(5)));
+        }
+        return "";
     }
     size_t end = uri.find_first_of("?#");
     std::string_view path = uri.substr(0, end);
