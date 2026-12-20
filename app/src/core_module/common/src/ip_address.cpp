@@ -18,7 +18,10 @@ is_non_public_ipv4(const uint8_t* b)
     if (a == 169 && c == 254) return true;                // 169.254.0.0/16 link-local
     if (a == 172 && (c & 0xF0) == 16) return true;        // 172.16.0.0/12 private
     if (a == 192 && c == 168) return true;                // 192.168.0.0/16 private
-    if (a == 192 && c == 0 && b[2] == 0) return true;     // 192.0.0.0/24 protocol assignments
+    if (a == 192 && c == 0 && b[2] == 0) {                // 192.0.0.0/24 protocol assignments
+        // except 192.0.0.9 (PCP anycast) and 192.0.0.10 (TURN anycast), which IANA marks globally reachable
+        return !(b[3] == 9 || b[3] == 10);
+    }
     if (a == 198 && (c & 0xFE) == 18) return true;        // 198.18.0.0/15 benchmarking
     if (a >= 224) return true;                            // 224.0.0.0/4 multicast, 240.0.0.0/4 reserved, broadcast
     return false;
@@ -85,6 +88,7 @@ run_ip_address_tests()
         {{172, 15, 0, 1}, false}, {{172, 32, 0, 1}, false},
         {{192, 168, 1, 1}, true}, {{192, 167, 1, 1}, false},
         {{192, 0, 0, 8}, true},   {{192, 0, 2, 1}, false},
+        {{192, 0, 0, 9}, false},  {{192, 0, 0, 10}, false}, {{192, 0, 0, 11}, true},
         {{198, 18, 0, 1}, true},  {{198, 19, 255, 1}, true}, {{198, 20, 0, 1}, false},
         {{224, 0, 0, 1}, true},   {{239, 255, 255, 250}, true},
         {{240, 0, 0, 1}, true},   {{255, 255, 255, 255}, true},

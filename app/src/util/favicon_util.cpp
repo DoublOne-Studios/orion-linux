@@ -370,6 +370,25 @@ lower_host_of(const std::string& url)
     return out;
 }
 
+// True only when the session's proxy resolver says this URI is fetched directly, so the connected
+// address is the destination. With a proxy, or when this cannot be determined, the connected address
+// is the proxy's and says nothing about the destination.
+bool
+destination_is_direct(GUri* uri)
+{
+    SoupSession* session = shared_favicon_soup_session();
+    GProxyResolver* resolver = soup_session_get_proxy_resolver(session);
+    if (!resolver) return true;
+    char* uri_str = g_uri_to_string(uri);
+    defer([uri_str]{ g_free(uri_str); });
+    GError* error = nullptr;
+    char** proxies = g_proxy_resolver_lookup(resolver, uri_str, nullptr, &error);
+    if (error) { g_error_free(error); return false; }
+    const bool direct = proxies && proxies[0] && !proxies[1] && g_strcmp0(proxies[0], "direct://") == 0;
+    g_strfreev(proxies);
+    return direct;
+}
+
 // Whether a request to this URI is allowed before connecting. Records that the site is private when
 // its own address literal is.
 bool
@@ -505,9 +524,10 @@ bounded_fetch(const std::string& url, gsize max_bytes, gint64 deadline,
         char* lower = host ? g_ascii_strdown(host, -1) : g_strdup("");
         defer([lower]{ g_free(lower); });
         if (!policy.site_decided && policy.site_host == lower) {
-            // First connection of the lookup is to the site itself: it decides whether the site is private
+            // First connection of the lookup is to the site itself: it decides whether the site is
+            // private, but only when that connection reached the site and not a proxy
             policy.site_decided = true;
-            policy.site_is_private = non_public;
+            policy.site_is_private = non_public && destination_is_direct(soup_message_get_uri(m));
         }
         if (non_public && !policy.site_is_private) refuse_fetch(f);
     }), f);
