@@ -1309,16 +1309,19 @@ orion_webview_tab_view_new_tab_with_uri(
     }
     focus_address_entry = autoselect?focus_address_entry:false;   
 
-    global_core_api->create_tab(query, [win_weak,focus_address_entry,view_weak,autoselect](orion::CreateTabReply reply){
+    global_core_api->create_tab(query, [win_weak,focus_address_entry,view_weak,autoselect,window_id](orion::CreateTabReply reply){
         VERIFY_LOG(reply.err);
 
         if (focus_address_entry) {
             // We must wait some time before trying to focus and select the entry.
             // Too short delay will cuase the selection not to work correctly.
-            global_core_api->async_after(std::chrono::milliseconds(50), [win_weak]{        
+            global_core_api->async_after(std::chrono::milliseconds(50), [win_weak,window_id]{
                 auto win_strong = win_weak.lock();
                 if (!win_strong) return;
                 MainWindow* win = MAIN_WINDOW(win_strong.get());
+
+                // The user may have switched to another space while the tab was being created
+                if (main_window_get_window_id(win) != window_id) return;
 
                 g_action_group_activate_action(G_ACTION_GROUP(win), "select-address-entry", NULL);
             });
