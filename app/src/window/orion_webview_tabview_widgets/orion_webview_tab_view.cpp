@@ -2,6 +2,7 @@
 
 #include <gtk/gtk.h>
 #include <cstring>
+#include <functional>
 #include <list>
 
 #include <common/src/log.h>
@@ -36,6 +37,9 @@ namespace {
         orion::Uri uri;
         orion::gtk::WeakRefWrapper prev_selected_page_child_weak = orion::gtk::WeakRefWrapper(NULL);
         orion::TabId id_to_select = orion::TabId(0);
+        // Set once load_from_backend() has read the tab list and started observing changes
+        bool loaded_from_backend = false;
+        std::vector<std::function<void()>> run_when_loaded;
     };
 }
 
@@ -1341,6 +1345,31 @@ orion_webview_tab_view_new_tab(OrionWebviewTabView* view)
 }
 
 void
+orion_webview_tab_view_new_tab_when_loaded(OrionWebviewTabView* view)
+{
+    if(view->cpp_data.loaded_from_backend)
+    {
+        orion_webview_tab_view_new_tab(view);
+        return;
+    }
+    // Creating the tab before the list is read lets the saved selection win over the new tab
+    orion::gtk::WeakRefWrapper view_weak(view);
+    view->cpp_data.run_when_loaded.push_back([view_weak]{
+        auto view_strong = view_weak.lock();
+        if(view_strong) orion_webview_tab_view_new_tab(ORION_WEBVIEW_TAB_VIEW(view_strong.get()));
+    });
+}
+
+static void
+orion_webview_tab_view_mark_loaded(OrionWebviewTabView* view)
+{
+    view->cpp_data.loaded_from_backend = true;
+    auto callbacks = std::move(view->cpp_data.run_when_loaded);
+    view->cpp_data.run_when_loaded.clear();
+    for(auto& fn : callbacks) fn();
+}
+
+void
 orion_webview_tab_view_load_uri(OrionWebviewTabView* view, orion::Uri uri)
 {
     OrionWebviewTabContent* current_page = orion_webview_tab_view_get_current_tab_content(view);
@@ -1903,6 +1932,7 @@ orion_webview_tab_view_load_from_backend(
                         if (done_cb) {
                             done_cb(user_data);
                         }
+                        orion_webview_tab_view_mark_loaded(view);
                     });
                 }
                 else
@@ -1935,6 +1965,7 @@ orion_webview_tab_view_load_from_backend(
                     if (done_cb) {
                         done_cb(user_data);
                     }
+                    orion_webview_tab_view_mark_loaded(view);
                 }
             });
 

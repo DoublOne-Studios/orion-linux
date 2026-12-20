@@ -64,6 +64,9 @@ void orion_webview_tab_view_load_from_backend(
 );
 
 void orion_webview_tab_view_new_tab(OrionWebviewTabView* view);
+// Like new_tab(), but if the tab list is still loading from the backend, waits for it first so the
+// new tab is selected instead of the saved selection
+void orion_webview_tab_view_new_tab_when_loaded(OrionWebviewTabView* view);
 
 struct OrionWebviewTabViewNewTabOptions {
     bool focus_address_entry = false;

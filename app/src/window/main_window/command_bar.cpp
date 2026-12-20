@@ -1011,7 +1011,7 @@ command_bar_invoke_entry(CommandBar* self, const RowEntry& entry, bool alternate
             // Only spaces of this window's kind (private or not) are offered, see append_space_actions_async
             in_space(win, orion::WindowId(static_cast<int64_t>(c.tag)), [](MainWindow* win) {
                 if (OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(win)) {
-                    orion_webview_tab_view_new_tab(tab_view);
+                    orion_webview_tab_view_new_tab_when_loaded(tab_view);
                 }
             });
             break;
