@@ -31,6 +31,10 @@ void orion_webview_tab_content_toggle_web_inspector(OrionWebviewTabContent* cont
 void orion_webview_tab_content_close(OrionWebviewTabContent* content, std::function<void(orion::Error)> done_cb = nullptr);
 
 void orion_webview_tab_content_load_uri(OrionWebviewTabContent* content, orion::Uri uri);
+// Focus the web view, or do so as soon as it is created.
+void orion_webview_tab_content_request_page_focus(OrionWebviewTabContent* content);
+// Drop a page focus request that is still waiting for the web view.
+void orion_webview_tab_content_cancel_page_focus(OrionWebviewTabContent* content);
 
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 WebKitWebView* orion_webview_tab_content_get_webview(OrionWebviewTabContent* content);

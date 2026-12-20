@@ -82,6 +82,9 @@ struct _OrionWebviewTabContent
     //Contains OrionWebkitWebview
     WebKitWebView* content_webview;
 
+    // Set when page focus was requested before the web view existed.
+    gboolean pending_page_focus;
+
     WebKitWebView* reader_mode_webview; //lazy initialized
 
     gboolean web_inspector_is_visible;
@@ -3880,6 +3883,11 @@ orion_webview_tab_content_load_uri(OrionWebviewTabContent* content, orion::Uri u
                 {
                     self->next_load_finished_should_show_webview = true;
                 }
+                if(self->pending_page_focus)
+                {
+                    self->pending_page_focus = FALSE;
+                    gtk_widget_grab_focus(GTK_WIDGET(self->content_webview));
+                }
             });
         }
         else
@@ -3893,6 +3901,32 @@ orion_webview_tab_content_load_uri(OrionWebviewTabContent* content, orion::Uri u
 
         orion::log_verbose("orion_webview_tab_content_load_uri: loading uri: %s", uri.uri().c_str());
     }
+#endif
+}
+
+void
+orion_webview_tab_content_request_page_focus(OrionWebviewTabContent* content)
+{
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    if(content->content_webview)
+    {
+        gtk_widget_grab_focus(GTK_WIDGET(content->content_webview));
+    }
+    else
+    {
+        // The web view is created later (e.g. extension runtime not ready).
+        content->pending_page_focus = TRUE;
+    }
+#endif
+}
+
+void
+orion_webview_tab_content_cancel_page_focus(OrionWebviewTabContent* content)
+{
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    content->pending_page_focus = FALSE;
+#else
+    (void)content;
 #endif
 }
 
