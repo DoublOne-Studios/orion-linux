@@ -3920,6 +3920,12 @@ orion_webview_tab_content_request_page_focus(OrionWebviewTabContent* content)
 #endif
 }
 
+void
+orion_webview_tab_content_cancel_page_focus(OrionWebviewTabContent* content)
+{
+    content->pending_page_focus = FALSE;
+}
+
 orion::TabId
 orion_webview_tab_content_get_id(OrionWebviewTabContent* content)
 {

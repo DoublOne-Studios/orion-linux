@@ -74,11 +74,18 @@ orion_address_entry_interaction_count(GObject* win)
     return GPOINTER_TO_UINT(g_object_get_data(win, interaction_key));
 }
 
+// A new interaction also cancels a page focus request still waiting for its web
+// view. shortcut: only the current tab's request is cancelled; a request left on
+// a background tab could still fire, upgrade if tab switching during load matters.
 static void
 orion_address_entry_bump_interaction(GObject* win)
 {
     g_object_set_data(win, interaction_key,
         GUINT_TO_POINTER(orion_address_entry_interaction_count(win) + 1));
+    if (MAIN_IS_WINDOW(win)) {
+        OrionWebviewTabContent* content = main_window_get_current_tab_content(MAIN_WINDOW(win));
+        if (content) orion_webview_tab_content_cancel_page_focus(content);
+    }
 }
 
 static void
@@ -120,6 +127,16 @@ on_changed(OrionAddressEntry* self, gpointer user_data)
 {
     const gchar* text = gtk_editable_get_text(GTK_EDITABLE(self));
     orion::log_verbose("orion_address_entry: on_changed: text=%s", text);
+
+    // A user edit (text differs from the page address) ends any pending page focus.
+    if(self->focus_within)
+    {
+        if (GObject* win = G_OBJECT(gtk_widget_get_root(GTK_WIDGET(self)))) {
+            if (ORION_IS_WINDOW(win) && orion_window_get_uri(ORION_WINDOW(win)) != text) {
+                orion_address_entry_bump_interaction(win);
+            }
+        }
+    }
 
     if(gtk_entry_get_text_length(GTK_ENTRY(self)) && self->focus_within)
     {
@@ -231,8 +248,8 @@ on_activate(OrionAddressEntry* self, gpointer user_data)
                 });
         });
     
-    
-    gtk_window_set_focus(GTK_WINDOW(win), NULL);
+    // Empty and about:blank keep the address bar focused so the user can type.
+    if (!keep_address_focus) gtk_window_set_focus(GTK_WINDOW(win), NULL);
 }
 
 
