@@ -370,25 +370,6 @@ lower_host_of(const std::string& url)
     return out;
 }
 
-// True only when the session's proxy resolver says this URI is fetched directly, so the connected
-// address is the destination. With a proxy, or when this cannot be determined, the connected address
-// is the proxy's and says nothing about the destination.
-bool
-destination_is_direct(GUri* uri)
-{
-    SoupSession* session = shared_favicon_soup_session();
-    GProxyResolver* resolver = soup_session_get_proxy_resolver(session);
-    if (!resolver) return true;
-    char* uri_str = g_uri_to_string(uri);
-    defer([uri_str]{ g_free(uri_str); });
-    GError* error = nullptr;
-    char** proxies = g_proxy_resolver_lookup(resolver, uri_str, nullptr, &error);
-    if (error) { g_error_free(error); return false; }
-    const bool direct = proxies && proxies[0] && !proxies[1] && g_strcmp0(proxies[0], "direct://") == 0;
-    g_strfreev(proxies);
-    return direct;
-}
-
 // Whether a request to this URI is allowed before connecting. Records that the site is private when
 // its own address literal is.
 bool
@@ -420,6 +401,10 @@ struct BoundedFetch {
     std::shared_ptr<NetworkPolicy> policy;
     GCancellable* cancellable = g_cancellable_new();
     bool blocked = false; // refused by the network policy
+    // State of the connection being set up, from its own GSocketClient events
+    bool conn_open = false;
+    bool conn_non_public = false; // the socket reached a non-public address
+    bool conn_proxied = false;    // the connection negotiates with a proxy, so that address is the proxy's
 
     ~BoundedFetch()
     {
@@ -510,26 +495,44 @@ bounded_fetch(const std::string& url, gsize max_bytes, gint64 deadline,
         if (!policy_allows_uri(*f->policy, soup_message_get_uri(m))) refuse_fetch(f);
     }), f);
 
-    // The address the socket actually reached, for names and for answers that change between checks
+    // The address the socket actually reached, and whether it is a proxy, both read from the connection's
+    // own events. No second proxy lookup and nothing that blocks the main loop. A proxy is negotiated
+    // after CONNECTED, so the decision waits for the first later event (PROXY_NEGOTIATING, or
+    // TLS_HANDSHAKING or COMPLETE when there is no proxy), before any request bytes are sent.
     g_signal_connect(msg, "network-event", G_CALLBACK(+[](SoupMessage* m, GSocketClientEvent event, GIOStream* conn, gpointer data) {
-        if (event != G_SOCKET_CLIENT_CONNECTED || !G_IS_SOCKET_CONNECTION(conn)) return;
         auto* f = static_cast<BoundedFetch*>(data);
-        GSocketAddress* remote = g_socket_connection_get_remote_address(G_SOCKET_CONNECTION(conn), nullptr);
-        if (!remote) { refuse_fetch(f); return; }
-        defer([remote]{ g_object_unref(remote); });
-        if (!G_IS_INET_SOCKET_ADDRESS(remote)) return;
-        const bool non_public = inet_address_is_non_public(g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(remote)));
+        if (event == G_SOCKET_CLIENT_CONNECTED) {
+            if (!G_IS_SOCKET_CONNECTION(conn)) return;
+            GSocketAddress* remote = g_socket_connection_get_remote_address(G_SOCKET_CONNECTION(conn), nullptr);
+            if (!remote) { refuse_fetch(f); return; }
+            defer([remote]{ g_object_unref(remote); });
+            f->conn_open = true;
+            f->conn_proxied = false;
+            f->conn_non_public = G_IS_INET_SOCKET_ADDRESS(remote)
+                && inet_address_is_non_public(g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(remote)));
+            // A site already known to be public never gets a non-public connection
+            if (f->conn_non_public && f->policy->site_decided && !f->policy->site_is_private) refuse_fetch(f);
+            return;
+        }
+        if (event == G_SOCKET_CLIENT_PROXY_NEGOTIATING) {
+            f->conn_proxied = true;
+            return;
+        }
+        if (!f->conn_open || (event != G_SOCKET_CLIENT_PROXY_NEGOTIATED && event != G_SOCKET_CLIENT_TLS_HANDSHAKING
+                              && event != G_SOCKET_CLIENT_COMPLETE)) return;
+        if (event == G_SOCKET_CLIENT_PROXY_NEGOTIATED) return; // TLS or COMPLETE follows
+        f->conn_open = false;
         NetworkPolicy& policy = *f->policy;
         const char* host = g_uri_get_host(soup_message_get_uri(m));
         char* lower = host ? g_ascii_strdown(host, -1) : g_strdup("");
         defer([lower]{ g_free(lower); });
         if (!policy.site_decided && policy.site_host == lower) {
             // First connection of the lookup is to the site itself: it decides whether the site is
-            // private, but only when that connection reached the site and not a proxy
+            // private, but only when that connection went straight to it and not through a proxy
             policy.site_decided = true;
-            policy.site_is_private = non_public && destination_is_direct(soup_message_get_uri(m));
+            policy.site_is_private = f->conn_non_public && !f->conn_proxied;
         }
-        if (non_public && !policy.site_is_private) refuse_fetch(f);
+        if (f->conn_non_public && !policy.site_is_private) refuse_fetch(f);
     }), f);
 
     soup_session_send_async(shared_favicon_soup_session(), msg, G_PRIORITY_DEFAULT_IDLE, f->cancellable,
