@@ -112,6 +112,29 @@ on_changed(OrionAddressEntry* self, gpointer user_data)
     }
 }
 
+// After the user submits the address bar, give keyboard focus to the page so
+// Page Down, Space and the zoom keys work without a click. The Start Page and
+// blank targets keep the address bar focus so the user can type right away.
+static void
+orion_address_entry_focus_page_after_navigation(GtkWindow* win, const std::string& uri)
+{
+    if (!win) return;
+    if (uri.empty() || uri == "about:blank" || uri.rfind("orion://newtab", 0) == 0
+        || !MAIN_IS_WINDOW(win)) {
+        return;
+    }
+    OrionWebviewTabContent* content = main_window_get_current_tab_content(MAIN_WINDOW(win));
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    if (content) {
+        if (WebKitWebView* webview = orion_webview_tab_content_get_webview(content)) {
+            gtk_widget_grab_focus(GTK_WIDGET(webview));
+            return;
+        }
+    }
+#endif
+    if (content) gtk_widget_grab_focus(GTK_WIDGET(content));
+}
+
 static void
 on_activate(OrionAddressEntry* self, gpointer user_data)
 {
@@ -131,6 +154,7 @@ on_activate(OrionAddressEntry* self, gpointer user_data)
     if (orion::is_probably_url(user_input)) {
         uri = orion::Uri::parse_user_input(user_input.c_str());
         g_object_set(win, "uri", uri.uri().c_str(), NULL);
+        orion_address_entry_focus_page_after_navigation(GTK_WINDOW(win), uri.uri());
         return;
     }
 
@@ -172,12 +196,14 @@ on_activate(OrionAddressEntry* self, gpointer user_data)
                         orion::Uri uri = orion::get_search_uri(info.search_uri_template, user_input);
                         
                         g_object_set(win, "uri", uri.uri().c_str(), NULL);
+                        orion_address_entry_focus_page_after_navigation(GTK_WINDOW(win), uri.uri());
                     } else {
                         // Use the first matched search engine
                         const orion::SearchEngineMatch& match = reply.matches[0];
                         
                         orion::Uri uri = orion::get_search_uri(match.search_url_template, match.search_query);
                         g_object_set(win, "uri", uri.uri().c_str(), NULL);
+                        orion_address_entry_focus_page_after_navigation(GTK_WINDOW(win), uri.uri());
                     }
                 });
         });
