@@ -114,6 +114,7 @@ add_library(orion_common ${_orion_common_lib_type}
     src/dto/totp.cpp
     src/punycode.cpp
     src/punycode_test.cpp
+    src/ip_address.cpp
     src/filter_list.cpp
     src/format_util.cpp
 )
