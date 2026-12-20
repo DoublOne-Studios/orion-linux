@@ -70,6 +70,10 @@ on_focus_enter(GtkEventControllerFocus* controller, OrionAddressEntry* self)
     //gtk_editable_set_alignment(GTK_EDITABLE(self), 0.0f);
     self->focus_within = true;
 
+    if (GObject* win = G_OBJECT(gtk_widget_get_root(GTK_WIDGET(self)))) {
+        orion_address_entry_bump_interaction(win);
+    }
+
     // GtkEntry processes the click that gave it focus after this callback and
     // would otherwise replace the selection with a cursor at the click point.
     g_idle_add_once(select_all_when_focused, g_object_ref(self));
@@ -124,15 +128,24 @@ orion_address_entry_focus_page_after_navigation(GtkWindow* win, const std::strin
         return;
     }
     OrionWebviewTabContent* content = main_window_get_current_tab_content(MAIN_WINDOW(win));
-#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
-    if (content) {
-        if (WebKitWebView* webview = orion_webview_tab_content_get_webview(content)) {
-            gtk_widget_grab_focus(GTK_WIDGET(webview));
-            return;
-        }
-    }
-#endif
-    if (content) gtk_widget_grab_focus(GTK_WIDGET(content));
+    if (content) orion_webview_tab_content_request_page_focus(content);
+}
+
+// Counts address bar interactions on the window. A delayed search reply only
+// moves focus to the page if the count is unchanged since the submission.
+static const char* const interaction_key = "orion-address-entry-interaction";
+
+static guint
+orion_address_entry_interaction_count(GObject* win)
+{
+    return GPOINTER_TO_UINT(g_object_get_data(win, interaction_key));
+}
+
+static void
+orion_address_entry_bump_interaction(GObject* win)
+{
+    g_object_set_data(win, interaction_key,
+        GUINT_TO_POINTER(orion_address_entry_interaction_count(win) + 1));
 }
 
 static void
@@ -145,6 +158,10 @@ on_activate(OrionAddressEntry* self, gpointer user_data)
 
     
     std::string user_input = gtk_editable_get_text(GTK_EDITABLE(self));
+    orion_address_entry_bump_interaction(G_OBJECT(win));
+    const guint submission = orion_address_entry_interaction_count(G_OBJECT(win));
+    // Judge blank targets from what the user typed: the search URI never is blank.
+    const bool keep_address_focus = user_input.empty() || user_input == "about:blank";
 
     orion::log_debug("orion_webview_tab_content_load_uri: is_probably_url=%d user_input=%s",
         orion::is_probably_url(user_input), user_input.c_str());
@@ -163,7 +180,7 @@ on_activate(OrionAddressEntry* self, gpointer user_data)
     orion::gtk::WeakRefWrapper win_weak(win);
 
     global_core_api->get_setting(profile_id, orion::settings::search::search_engine,
-        [user_input,win_weak,profile_id](orion::GetSettingReply<orion::settings::SearchEngine> reply){
+        [user_input,win_weak,profile_id,submission,keep_address_focus](orion::GetSettingReply<orion::settings::SearchEngine> reply){
             VERIFY_LOG(reply.err);
 
             orion::settings::SearchEngine default_engine = reply.value;
@@ -174,7 +191,7 @@ on_activate(OrionAddressEntry* self, gpointer user_data)
             };
 
             global_core_api->match_search_engines(query,
-                [default_engine,win_weak,user_input](orion::MatchSearchEnginesReply reply){
+                [default_engine,win_weak,user_input,submission,keep_address_focus](orion::MatchSearchEnginesReply reply){
                     VERIFY_LOG(reply.err);
 
                     auto win_strong = win_weak.lock();
@@ -196,14 +213,20 @@ on_activate(OrionAddressEntry* self, gpointer user_data)
                         orion::Uri uri = orion::get_search_uri(info.search_uri_template, user_input);
                         
                         g_object_set(win, "uri", uri.uri().c_str(), NULL);
-                        orion_address_entry_focus_page_after_navigation(GTK_WINDOW(win), uri.uri());
+                        if (!keep_address_focus
+                            && orion_address_entry_interaction_count(G_OBJECT(win)) == submission) {
+                            orion_address_entry_focus_page_after_navigation(GTK_WINDOW(win), uri.uri());
+                        }
                     } else {
                         // Use the first matched search engine
                         const orion::SearchEngineMatch& match = reply.matches[0];
                         
                         orion::Uri uri = orion::get_search_uri(match.search_url_template, match.search_query);
                         g_object_set(win, "uri", uri.uri().c_str(), NULL);
-                        orion_address_entry_focus_page_after_navigation(GTK_WINDOW(win), uri.uri());
+                        if (!keep_address_focus
+                            && orion_address_entry_interaction_count(G_OBJECT(win)) == submission) {
+                            orion_address_entry_focus_page_after_navigation(GTK_WINDOW(win), uri.uri());
+                        }
                     }
                 });
         });
