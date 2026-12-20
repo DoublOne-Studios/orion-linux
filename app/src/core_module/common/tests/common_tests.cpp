@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <src/error.h>
+#include <src/ip_address.h>
 #include <src/crypto_test.h>
 #include <src/enum_reflect_test.h>
 #include <src/punycode_test.h>
@@ -32,6 +33,7 @@ main()
 {
     const std::vector<TestCase> tests = {
         {"punycode", [] { return from_error(orion::punycode::run_punycode_tests()); }},
+        {"ip_address", [] { return from_error(orion::ip::run_ip_address_tests()); }},
         {"crypto", [] { return from_error(orion::crypto::run_crypto_tests()); }},
         {"enum_reflect", [] {
             return orion::enum_reflect::enum_reflect_test() == 0 ? std::string() : std::string("returned non-zero");
