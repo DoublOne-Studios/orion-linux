@@ -64,6 +64,23 @@ select_all_when_focused(gpointer data)
     g_object_unref(self);
 }
 
+// Counts address bar interactions on the window. A delayed search reply only
+// moves focus to the page if the count is unchanged since the submission.
+static const char* const interaction_key = "orion-address-entry-interaction";
+
+static guint
+orion_address_entry_interaction_count(GObject* win)
+{
+    return GPOINTER_TO_UINT(g_object_get_data(win, interaction_key));
+}
+
+static void
+orion_address_entry_bump_interaction(GObject* win)
+{
+    g_object_set_data(win, interaction_key,
+        GUINT_TO_POINTER(orion_address_entry_interaction_count(win) + 1));
+}
+
 static void
 on_focus_enter(GtkEventControllerFocus* controller, OrionAddressEntry* self)
 {
@@ -129,23 +146,6 @@ orion_address_entry_focus_page_after_navigation(GtkWindow* win, const std::strin
     }
     OrionWebviewTabContent* content = main_window_get_current_tab_content(MAIN_WINDOW(win));
     if (content) orion_webview_tab_content_request_page_focus(content);
-}
-
-// Counts address bar interactions on the window. A delayed search reply only
-// moves focus to the page if the count is unchanged since the submission.
-static const char* const interaction_key = "orion-address-entry-interaction";
-
-static guint
-orion_address_entry_interaction_count(GObject* win)
-{
-    return GPOINTER_TO_UINT(g_object_get_data(win, interaction_key));
-}
-
-static void
-orion_address_entry_bump_interaction(GObject* win)
-{
-    g_object_set_data(win, interaction_key,
-        GUINT_TO_POINTER(orion_address_entry_interaction_count(win) + 1));
 }
 
 static void
