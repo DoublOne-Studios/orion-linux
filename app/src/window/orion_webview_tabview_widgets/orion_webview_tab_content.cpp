@@ -3923,7 +3923,11 @@ orion_webview_tab_content_request_page_focus(OrionWebviewTabContent* content)
 void
 orion_webview_tab_content_cancel_page_focus(OrionWebviewTabContent* content)
 {
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
     content->pending_page_focus = FALSE;
+#else
+    (void)content;
+#endif
 }
 
 orion::TabId
