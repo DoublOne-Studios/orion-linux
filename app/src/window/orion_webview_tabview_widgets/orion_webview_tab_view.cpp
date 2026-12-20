@@ -1859,7 +1859,7 @@ orion_webview_tab_view_load_from_backend(
         profile_id,
         [window_id,view_weak,done_cb=std::move(done_cb),user_data](orion::GetSharedPinnedTabsWindowIdReply reply){
 
-        VERIFY_LOG(reply.err);
+        VERIFY_LOG_ERR_DEFER(reply.err, orion_webview_tab_view_load_failed(view_weak));
         auto pinned_tabs_window_id = reply.window_id;
 
         global_core_api->get_windows(
@@ -1873,7 +1873,11 @@ orion_webview_tab_view_load_from_backend(
             if (!view_strong) return;
             OrionWebviewTabView* view = ORION_WEBVIEW_TAB_VIEW(view_strong.get());
 
-            if(reply.windows.size()<1) return;
+            if(reply.windows.size()<1)
+            {
+                orion_webview_tab_view_load_failed(view_weak);
+                return;
+            }
             const orion::WindowDto& window = reply.windows.at(0);
             orion_webview_tab_view_set_is_tab_group(view, window.is_tab_group);
             orion::TabId selected_tab = window.selected_tab_id;
