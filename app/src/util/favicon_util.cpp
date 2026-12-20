@@ -38,154 +38,12 @@ inflight_favicon_callbacks()
     return inflight;
 }
 
-//------------------------------------------------------------------------------
-// Route recording. libsoup asks the session's GProxyResolver for the route of every new connection,
-// so this resolver wraps the system one, passes each answer through unchanged and remembers, per
-// host, whether the answer was a direct connection. The network policy reads that record, so it
-// judges the route the connection really used (application and SOCKS proxies alike), with no second
-// lookup to race against and nothing that blocks the main loop.
-//------------------------------------------------------------------------------
-
-// True when a resolver answer says "connect directly" and nothing else
-bool
-proxy_answer_is_direct(const char* const* proxies)
-{
-    return proxies && proxies[0] && g_strcmp0(proxies[0], "direct://") == 0 && !proxies[1];
-}
-
-// Host (lower case) -> every answer since the host's last decision was direct. A missing entry means
-// no answer was seen, which counts as not direct.
-std::unordered_map<std::string, bool>&
-recorded_routes()
-{
-    static std::unordered_map<std::string, bool> routes;
-    return routes;
-}
-
-constexpr size_t k_max_recorded_routes = 256;
-
-void
-record_route(const char* uri_string, const char* const* proxies)
-{
-    GUri* uri = uri_string ? g_uri_parse(uri_string, G_URI_FLAGS_NONE, nullptr) : nullptr;
-    if (!uri) return;
-    defer([uri]{ g_uri_unref(uri); });
-    const char* host = g_uri_get_host(uri);
-    if (!host) return;
-    char* lower = g_ascii_strdown(host, -1);
-    defer([lower]{ g_free(lower); });
-    auto& routes = recorded_routes();
-    if (routes.size() >= k_max_recorded_routes && routes.find(lower) == routes.end()) routes.clear();
-    bool direct = proxy_answer_is_direct(proxies);
-    auto it = routes.find(lower);
-    if (it == routes.end()) routes[lower] = direct;
-    else it->second = it->second && direct; // one proxied answer is enough to refuse the exemption
-}
-
-// True when the answers recorded for the host were all direct. The record is consumed.
-bool
-take_route_is_direct(const std::string& host)
-{
-    auto& routes = recorded_routes();
-    auto it = routes.find(host);
-    if (it == routes.end()) return false;
-    bool direct = it->second;
-    routes.erase(it);
-    return direct;
-}
-
-#define APP_TYPE_ROUTE_RECORDING_RESOLVER (app_route_recording_resolver_get_type())
-G_DECLARE_FINAL_TYPE(AppRouteRecordingResolver, app_route_recording_resolver, APP, ROUTE_RECORDING_RESOLVER, GObject)
-
-struct _AppRouteRecordingResolver {
-    GObject parent;
-    GProxyResolver* inner;
-};
-
-static void app_route_recording_resolver_iface_init(GProxyResolverInterface* iface);
-
-G_DEFINE_TYPE_WITH_CODE(AppRouteRecordingResolver, app_route_recording_resolver, G_TYPE_OBJECT,
-    G_IMPLEMENT_INTERFACE(G_TYPE_PROXY_RESOLVER, app_route_recording_resolver_iface_init))
-
-static void
-app_route_recording_resolver_dispose(GObject* object)
-{
-    auto* self = reinterpret_cast<AppRouteRecordingResolver*>(object);
-    g_clear_object(&self->inner);
-    G_OBJECT_CLASS(app_route_recording_resolver_parent_class)->dispose(object);
-}
-
-static void
-app_route_recording_resolver_class_init(AppRouteRecordingResolverClass* klass)
-{
-    G_OBJECT_CLASS(klass)->dispose = app_route_recording_resolver_dispose;
-}
-
-static void
-app_route_recording_resolver_init(AppRouteRecordingResolver* self)
-{
-    self->inner = G_PROXY_RESOLVER(g_object_ref(g_proxy_resolver_get_default()));
-}
-
-static gboolean
-app_route_recording_resolver_is_supported(GProxyResolver* resolver)
-{
-    return g_proxy_resolver_is_supported(reinterpret_cast<AppRouteRecordingResolver*>(resolver)->inner);
-}
-
-static gchar**
-app_route_recording_resolver_lookup(GProxyResolver* resolver, const gchar* uri, GCancellable* cancellable, GError** error)
-{
-    gchar** proxies = g_proxy_resolver_lookup(reinterpret_cast<AppRouteRecordingResolver*>(resolver)->inner, uri, cancellable, error);
-    if (proxies) record_route(uri, proxies);
-    return proxies;
-}
-
-static void
-app_route_recording_resolver_lookup_async(GProxyResolver* resolver, const gchar* uri, GCancellable* cancellable,
-    GAsyncReadyCallback callback, gpointer user_data)
-{
-    GTask* task = g_task_new(resolver, cancellable, callback, user_data);
-    g_task_set_task_data(task, g_strdup(uri), g_free);
-    g_proxy_resolver_lookup_async(reinterpret_cast<AppRouteRecordingResolver*>(resolver)->inner, uri, cancellable,
-        [](GObject* source, GAsyncResult* res, gpointer data) {
-            GTask* task = G_TASK(data);
-            GError* error = nullptr;
-            gchar** proxies = g_proxy_resolver_lookup_finish(G_PROXY_RESOLVER(source), res, &error);
-            if (!proxies) {
-                g_task_return_error(task, error);
-            } else {
-                record_route(static_cast<const char*>(g_task_get_task_data(task)), proxies);
-                g_task_return_pointer(task, proxies, reinterpret_cast<GDestroyNotify>(g_strfreev));
-            }
-            g_object_unref(task);
-        }, task);
-}
-
-static gchar**
-app_route_recording_resolver_lookup_finish(GProxyResolver* resolver, GAsyncResult* result, GError** error)
-{
-    return static_cast<gchar**>(g_task_propagate_pointer(G_TASK(result), error));
-}
-
-static void
-app_route_recording_resolver_iface_init(GProxyResolverInterface* iface)
-{
-    iface->is_supported = app_route_recording_resolver_is_supported;
-    iface->lookup = app_route_recording_resolver_lookup;
-    iface->lookup_async = app_route_recording_resolver_lookup_async;
-    iface->lookup_finish = app_route_recording_resolver_lookup_finish;
-}
-
 SoupSession*
 shared_favicon_soup_session()
 {
     static SoupSession* session = nullptr;
     if (!session) {
         session = soup_session_new();
-        GProxyResolver* recorder = G_PROXY_RESOLVER(g_object_new(APP_TYPE_ROUTE_RECORDING_RESOLVER, nullptr));
-        soup_session_set_proxy_resolver(session, recorder); // the session keeps its own reference
-        g_object_unref(recorder);
         soup_session_set_timeout(session, 6);
         soup_session_set_user_agent(session, "Mozilla/5.0 (X11; Linux) Orion/0.6");
     }
@@ -632,9 +490,11 @@ bounded_fetch(const std::string& url, gsize max_bytes, gint64 deadline,
         if (!policy_allows_uri(*f->policy, soup_message_get_uri(m))) refuse_fetch(f);
     }), f);
 
-    // The address the socket actually reached, judged when the connection is made and before any
-    // request bytes are sent. Whether the route was direct comes from the answer the session's route
-    // recording resolver gave libsoup for this host, so a proxy of any kind (application, SOCKS) is seen.
+    // Judged when the connection is made and before any request bytes are sent. A connection that goes
+    // through a proxy (application or SOCKS) has a GProxyAddress as its remote address, so the
+    // connection itself says which route it took. Through a proxy the connected address is the proxy's,
+    // so it is not checked and never makes the site private: the proxy's own policy protects internal
+    // hosts. A direct connection to a non-public address is refused unless the site itself is private.
     g_signal_connect(msg, "network-event", G_CALLBACK(+[](SoupMessage* m, GSocketClientEvent event, GIOStream* conn, gpointer data) {
         auto* f = static_cast<BoundedFetch*>(data);
         if (event != G_SOCKET_CLIENT_CONNECTED) return;
@@ -642,18 +502,18 @@ bounded_fetch(const std::string& url, gsize max_bytes, gint64 deadline,
         GSocketAddress* remote = g_socket_connection_get_remote_address(G_SOCKET_CONNECTION(conn), nullptr);
         if (!remote) { refuse_fetch(f); return; }
         defer([remote]{ g_object_unref(remote); });
-        bool non_public = G_IS_INET_SOCKET_ADDRESS(remote)
+        bool proxied = G_IS_PROXY_ADDRESS(remote);
+        bool non_public = !proxied && G_IS_INET_SOCKET_ADDRESS(remote)
             && inet_address_is_non_public(g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(remote)));
         NetworkPolicy& policy = *f->policy;
         const char* host = g_uri_get_host(soup_message_get_uri(m));
         char* lower = host ? g_ascii_strdown(host, -1) : g_strdup("");
         defer([lower]{ g_free(lower); });
         if (!policy.site_decided && policy.site_host == lower) {
-            // First connection of the lookup is to the site itself: the site is private only when that
-            // connection went straight to a non-public address. With no recorded answer, or any proxy,
-            // the address belongs to the proxy or is unknown, so there is no exemption.
+            // First connection to the site itself: the site is private only when it went direct to a
+            // non-public address.
             policy.site_decided = true;
-            policy.site_is_private = take_route_is_direct(lower) && non_public;
+            policy.site_is_private = non_public;
         }
         if (non_public && !policy.site_is_private) refuse_fetch(f);
     }), f);
