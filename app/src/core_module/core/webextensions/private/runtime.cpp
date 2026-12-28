@@ -294,7 +294,7 @@ RuntimeImpl::script_source_for_extension(WebExtension* extension)
     // produce "scheme://id//a.html", which then fails URL comparisons.
     implementations["Runtime.getURL"] = (context) =>
         ")v2runtime" << scheme << R"v2runtime(://)v2runtime" << id << R"v2runtime(/"
-            + String(context.args.path === undefined ? "" : context.args.path).replace(/^\/+/, "");
+            + context.args.path.replace(/^\/+/, "");
     implementations["Runtime.getFrameId"] = () => 0;
 
     implementations["Runtime.connect"] = (context) => {

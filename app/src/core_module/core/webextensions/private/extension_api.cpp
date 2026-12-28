@@ -28,7 +28,7 @@ ExtensionImpl::script_source_for_extension(WebExtension* extension)
     // As runtime.getURL: a leading slash in path is dropped.
     implementations["Extension.getURL"] = (context) =>
         ")v2extension" << scheme << R"v2extension(://)v2extension" << id << R"v2extension(/"
-            + String(context.args.path === undefined ? "" : context.args.path).replace(/^\/+/, "");
+            + context.args.path.replace(/^\/+/, "");
 
     // Window objects cannot cross the native JSON bridge. Expose the local
     // extension view when it matches the requested type; other live views
