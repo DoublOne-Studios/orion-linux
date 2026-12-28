@@ -23,6 +23,27 @@ cmake --build --preset linux-system-webkit-release
 ./build/linux-system-webkit-release/app/oriongtk
 ```
 
+### Runtime packages
+
+The build does not need these, but some browser features do at run time:
+
+| Package | Needed for |
+| --- | --- |
+| `gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad` | Video and audio playback (WebM, VP8/VP9, Opus) |
+| `gstreamer1.0-libav` | H.264 and AAC playback (most MP4 video) |
+| `gstreamer1.0-pipewire` | Camera, microphone and screen sharing |
+| `hunspell-en-us` (or the dictionary for your language) | Spell checking |
+| `xdg-desktop-portal-gnome` or `xdg-desktop-portal-gtk` | File open and save dialogs, printing |
+| `gnome-keyring` (or another Secret Service provider) | Saved passwords |
+
+```
+sudo apt install -y gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav \
+  gstreamer1.0-pipewire hunspell-en-us xdg-desktop-portal-gnome gnome-keyring
+```
+
+Without a GPU, WebKitGTK falls back to software rendering (Mesa llvmpipe).
+H.264 and VP9 playback was checked that way under Xvfb on Ubuntu 26.04.
+
 ### Developing on macOS
 Orion for Linux does not build natively on macOS. Run Ubuntu 26.04 (arm64) in a
 VM (e.g. UTM: Virtualize > Linux, 8 GB RAM, 4 cores, 100 GB disk), then follow
