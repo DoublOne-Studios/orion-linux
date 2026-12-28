@@ -14,7 +14,7 @@ set(APPLICATION_NAME "Orion Beta")
 
 # Note: When the version string is in the form "0.1.0-dev", GNOME Software will only show "0.1.0" and the description
 # of Release Notes will be displayed as empty.
-set(APPLICATION_VERSION "0.6.0")
+set(APPLICATION_VERSION "0.6.1")
 
 # Note: Set this to FALSE when building stable release versions
 set(APPLICATION_IS_BETA TRUE)
