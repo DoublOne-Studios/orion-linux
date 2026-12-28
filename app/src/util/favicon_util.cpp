@@ -17,6 +17,7 @@
 #include <libsoup/soup.h>
 
 #include <common/src/defer.h>
+#include <common/src/ip_address.h>
 #include <core/core_api.h>
 
 namespace orion::gtk {
@@ -324,6 +325,67 @@ persist_favicon_bytes(const std::string& site_root, const std::string& icon_url,
 // times out after the session's 6 s of silence.)
 //------------------------------------------------------------------------------
 
+//------------------------------------------------------------------------------
+// Network policy: a lookup may not reach loopback, link-local or private addresses, unless the
+// site itself is on one. Checked on the URL before any connection (literal addresses), on every
+// redirect hop, and on the address each connection actually reached (names resolved at connect
+// time, so a name that changes its answer between check and connect is still caught).
+//------------------------------------------------------------------------------
+
+struct NetworkPolicy {
+    std::string site_host;        // host of the site root, lower case
+    bool site_decided = false;    // set once the first connection to the site has been seen
+    bool site_is_private = false; // the site itself is on a non-public address
+};
+
+// The check is on the address, not on the name: the bytes come from the socket or the URL literal.
+bool
+inet_address_is_non_public(GInetAddress* addr)
+{
+    if (!addr) return true;
+    return orion::ip::is_non_public_address(g_inet_address_to_bytes(addr), g_inet_address_get_native_size(addr));
+}
+
+// True when the URI's host is an IP literal on a non-public address
+bool
+uri_has_non_public_literal_host(GUri* uri)
+{
+    const char* host = uri ? g_uri_get_host(uri) : nullptr;
+    if (!host || !g_hostname_is_ip_address(host)) return false;
+    GInetAddress* addr = g_inet_address_new_from_string(host);
+    defer([addr]{ if (addr) g_object_unref(addr); });
+    return inet_address_is_non_public(addr);
+}
+
+std::string
+lower_host_of(const std::string& url)
+{
+    GUri* uri = g_uri_parse(url.c_str(), G_URI_FLAGS_NONE, nullptr);
+    if (!uri) return {};
+    defer([uri]{ g_uri_unref(uri); });
+    const char* host = g_uri_get_host(uri);
+    char* lower = host ? g_ascii_strdown(host, -1) : nullptr;
+    std::string out = lower ? lower : "";
+    g_free(lower);
+    return out;
+}
+
+// Whether a request to this URI is allowed before connecting. A non-public literal address is allowed
+// only for the site itself, until the site is decided, or when the site turned out to be private.
+bool
+policy_allows_uri(NetworkPolicy& policy, GUri* uri)
+{
+    if (!uri) return false;
+    if (!uri_has_non_public_literal_host(uri)) return true;
+    if (policy.site_decided) return policy.site_is_private;
+    // The first request to a site on a literal address is allowed so that the connection can be made.
+    // Whether the site is private is decided after it connects, and only if it connected directly.
+    const char* host = g_uri_get_host(uri);
+    char* lower = g_ascii_strdown(host, -1);
+    defer([lower]{ g_free(lower); });
+    return policy.site_host == lower;
+}
+
 // status (0 when no response), body (up to max_bytes, may be null), final URI after redirects, and
 // whether the body was cut at max_bytes
 using BoundedFetchCb = std::function<void(guint status, GBytes* body, GUri* final_uri, bool truncated)>;
@@ -335,6 +397,9 @@ struct BoundedFetch {
     gsize max_bytes = 0;
     gint64 deadline = 0; // monotonic time
     BoundedFetchCb cb;
+    std::shared_ptr<NetworkPolicy> policy;
+    GCancellable* cancellable = g_cancellable_new();
+    bool blocked = false; // refused by the network policy
 
     ~BoundedFetch()
     {
@@ -343,7 +408,11 @@ struct BoundedFetch {
             g_input_stream_close_async(stream, G_PRIORITY_DEFAULT_IDLE, nullptr, nullptr, nullptr);
             g_object_unref(stream);
         }
-        if (msg) g_object_unref(msg);
+        if (msg) {
+            g_signal_handlers_disconnect_by_data(msg, this);
+            g_object_unref(msg);
+        }
+        if (cancellable) g_object_unref(cancellable);
         if (data) g_byte_array_unref(data);
     }
 };
@@ -351,11 +420,12 @@ struct BoundedFetch {
 void
 bounded_fetch_finish(std::unique_ptr<BoundedFetch> f, bool truncated)
 {
-    guint status = f->msg ? soup_message_get_status(f->msg) : 0;
-    GBytes* body = g_byte_array_free_to_bytes(f->data);
+    guint status = (f->msg && !f->blocked) ? soup_message_get_status(f->msg) : 0;
+    GBytes* body = f->blocked ? nullptr : g_byte_array_free_to_bytes(f->data);
+    if (f->blocked) { g_byte_array_unref(f->data); }
     f->data = nullptr;
-    defer([body]{ g_bytes_unref(body); });
-    f->cb(status, body, f->msg ? soup_message_get_uri(f->msg) : nullptr, truncated);
+    defer([body]{ if (body) g_bytes_unref(body); });
+    f->cb(status, body, (f->msg && !f->blocked) ? soup_message_get_uri(f->msg) : nullptr, truncated);
 }
 
 void
@@ -388,24 +458,73 @@ bounded_fetch_read(std::unique_ptr<BoundedFetch> f)
 }
 
 void
-bounded_fetch(const std::string& url, gsize max_bytes, gint64 deadline, BoundedFetchCb cb)
+refuse_fetch(BoundedFetch* f)
+{
+    f->blocked = true;
+    g_cancellable_cancel(f->cancellable);
+}
+
+void
+bounded_fetch(const std::string& url, gsize max_bytes, gint64 deadline,
+    std::shared_ptr<NetworkPolicy> policy, BoundedFetchCb cb)
 {
     SoupMessage* msg = soup_message_new("GET", url.c_str());
-    if (!msg) {
+    if (!msg || !policy_allows_uri(*policy, soup_message_get_uri(msg))) {
+        if (msg) g_object_unref(msg);
         cb(0, nullptr, nullptr, false);
         return;
     }
+    // A pooled connection was checked for some other lookup, so every request makes its own
+    soup_message_add_flags(msg, SOUP_MESSAGE_NEW_CONNECTION);
+
     auto* f = new BoundedFetch();
     f->msg = msg;
     f->max_bytes = max_bytes;
     f->deadline = deadline;
     f->cb = std::move(cb);
-    soup_session_send_async(shared_favicon_soup_session(), msg, G_PRIORITY_DEFAULT_IDLE, nullptr,
+    f->policy = std::move(policy);
+
+    // Each redirect hop restarts the message with its new URI
+    g_signal_connect(msg, "restarted", G_CALLBACK(+[](SoupMessage* m, gpointer data) {
+        auto* f = static_cast<BoundedFetch*>(data);
+        if (!policy_allows_uri(*f->policy, soup_message_get_uri(m))) refuse_fetch(f);
+    }), f);
+
+    // Judged when the connection is made and before any request bytes are sent. A connection that goes
+    // through a proxy (application or SOCKS) has a GProxyAddress as its remote address, so the
+    // connection itself says which route it took. Through a proxy the connected address is the proxy's,
+    // so it is not checked and never makes the site private: the proxy's own policy protects internal
+    // hosts. A direct connection to a non-public address is refused unless the site itself is private.
+    g_signal_connect(msg, "network-event", G_CALLBACK(+[](SoupMessage* m, GSocketClientEvent event, GIOStream* conn, gpointer data) {
+        auto* f = static_cast<BoundedFetch*>(data);
+        if (event != G_SOCKET_CLIENT_CONNECTED) return;
+        if (!G_IS_SOCKET_CONNECTION(conn)) return;
+        GSocketAddress* remote = g_socket_connection_get_remote_address(G_SOCKET_CONNECTION(conn), nullptr);
+        if (!remote) { refuse_fetch(f); return; }
+        defer([remote]{ g_object_unref(remote); });
+        bool proxied = G_IS_PROXY_ADDRESS(remote);
+        bool non_public = !proxied && G_IS_INET_SOCKET_ADDRESS(remote)
+            && inet_address_is_non_public(g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(remote)));
+        NetworkPolicy& policy = *f->policy;
+        const char* host = g_uri_get_host(soup_message_get_uri(m));
+        char* lower = host ? g_ascii_strdown(host, -1) : g_strdup("");
+        defer([lower]{ g_free(lower); });
+        if (!policy.site_decided && policy.site_host == lower) {
+            // First connection to the site itself: the site is private only when it went direct to a
+            // non-public address.
+            policy.site_decided = true;
+            policy.site_is_private = non_public;
+        }
+        if (non_public && !policy.site_is_private) refuse_fetch(f);
+    }), f);
+
+    soup_session_send_async(shared_favicon_soup_session(), msg, G_PRIORITY_DEFAULT_IDLE, f->cancellable,
         [](GObject* source, GAsyncResult* res, gpointer user_data) {
             std::unique_ptr<BoundedFetch> f(static_cast<BoundedFetch*>(user_data));
             f->stream = soup_session_send_finish(SOUP_SESSION(source), res, nullptr);
             guint status = soup_message_get_status(f->msg);
-            if (!f->stream || status < 200 || status >= 400) {
+            if (f->blocked || !f->stream || status < 200 || status >= 400) {
+                if (f->blocked && f->stream) { g_object_unref(f->stream); f->stream = nullptr; }
                 bounded_fetch_finish(std::move(f), false);
                 return;
             }
@@ -426,6 +545,7 @@ constexpr gint64 k_lookup_budget_us = 15 * G_USEC_PER_SEC;
 struct CandidateFetchState {
     std::string cache_key;
     std::string site_root;
+    std::shared_ptr<NetworkPolicy> policy = std::make_shared<NetworkPolicy>();
     std::vector<std::string> icon_urls;
     size_t index = 0;
     gint64 deadline = 0;
@@ -448,7 +568,7 @@ fetch_next_icon_candidate(std::shared_ptr<CandidateFetchState> st)
             continue;
         }
 
-        bounded_fetch(icon_url, k_max_icon_bytes, st->deadline, [st](guint status, GBytes* body, GUri*, bool truncated) {
+        bounded_fetch(icon_url, k_max_icon_bytes, st->deadline, st->policy, [st](guint status, GBytes* body, GUri*, bool truncated) {
             if (body && !truncated && status >= 200 && status < 400) {
                 gsize len = 0;
                 const auto* raw = static_cast<const uint8_t*>(g_bytes_get_data(body, &len));
@@ -490,9 +610,10 @@ fetch_favicon_over_http(const std::string& cache_key, const std::string& site_ro
     auto st = std::make_shared<CandidateFetchState>();
     st->cache_key = cache_key;
     st->site_root = site_root;
+    st->policy->site_host = lower_host_of(site_root);
     st->deadline = g_get_monotonic_time() + k_lookup_budget_us;
 
-    bounded_fetch(site_root, k_max_html_bytes, st->deadline, [st](guint status, GBytes* body, GUri* final_uri, bool) {
+    bounded_fetch(site_root, k_max_html_bytes, st->deadline, st->policy, [st](guint status, GBytes* body, GUri* final_uri, bool) {
         if (body && status >= 200 && status < 400) {
             gsize len = 0;
             const char* data = static_cast<const char*>(g_bytes_get_data(body, &len));
