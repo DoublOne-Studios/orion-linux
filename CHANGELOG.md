@@ -25,7 +25,7 @@ A bug-fix beta.
 - The command bar selects a new tab opened in a space that is still loading
   (#15, @shervinafshar).
 - The favicon loader refuses loopback, link-local and private-network
-  addresses (#16, @shervinafshar).
+  addresses, unless the site itself is on one (#16, @shervinafshar).
 
 ### Documentation
 - Contributing guide, changelog and release process (#10, @lofidesigner).

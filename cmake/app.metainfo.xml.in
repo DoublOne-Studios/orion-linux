@@ -33,7 +33,7 @@
 					<li>PDFs show their file name as the tab title and are added to History once.</li>
 					<li>After pressing Enter in the address bar, the keyboard scrolls the page.</li>
 					<li>A new tab opened from the command bar in a space that is still loading is selected.</li>
-					<li>Site icons are no longer fetched from private-network addresses.</li>
+					<li>Site icons are no longer fetched from private-network addresses, unless the site itself is on one.</li>
 				</ul>
 			</description>
 		</release>
