@@ -135,12 +135,13 @@ sudo apt install g++ gdb make ninja-build rsync zip cmake libgtk-4-dev libadwait
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a
 minor bump (0.6 → 0.7) brings new features and a patch bump (0.6.0 → 0.6.1)
-brings fixes only. Test builds get a suffix on the tag: `v0.6.0-beta.2`,
-`v0.7.0-rc.1`.
+brings fixes only. Test builds get a suffix on the tag: `v0.6.1-beta.1`,
+`v0.7.0-rc.1`. Each new version number starts again at `.1`; raise it
+(`-beta.2`) only to rebuild the same version before its final release.
 
 1. Merge the pull requests for the release into `main`.
 2. In [Manifest.cmake](Manifest.cmake), set `APPLICATION_VERSION` to the
-   version without the suffix (`0.6.0`, not `0.6.0-beta.2`: GNOME Software
+   version without the suffix (`0.6.1`, not `0.6.1-beta.1`: GNOME Software
    hides the release notes of suffixed versions). For a stable release, also
    set `APPLICATION_NAME` to `"Orion"` and `APPLICATION_IS_BETA` to `FALSE`.
 3. Update the `<release>` notes in
@@ -150,12 +151,12 @@ brings fixes only. Test builds get a suffix on the tag: `v0.6.0-beta.2`,
    Added, Changed and Fixed, credit contributors, and add the version's link at
    the bottom. GitHub's **Generate release notes** on a draft release makes a
    good starting list.
-5. Open a pull request titled `chore(release): 0.6.0-beta.2`, and merge it.
+5. Open a pull request titled `chore(release): 0.6.1-beta.1`, and merge it.
 6. Tag the merge commit and push the tag:
    ```
    git switch main && git pull
-   git tag -a v0.6.0-beta.2 -m "0.6.0-beta.2"
-   git push origin v0.6.0-beta.2
+   git tag -a v0.6.1-beta.1 -m "0.6.1-beta.1"
+   git push origin v0.6.1-beta.1
    ```
 7. The Flatpak workflow builds both bundles and attaches them to a draft
    release. Open the draft, click **Generate release notes**, add the

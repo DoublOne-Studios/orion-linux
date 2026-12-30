@@ -25,10 +25,15 @@
 	<releases>
 		<release version="${APPLICATION_VERSION}" date="${APPLICATION_BUILD_DATE}">
 			<description>
-				<p>Orion for Linux 0.6.0 beta, maintained and released by DoublOne Studios.</p>
+				<p>Orion for Linux 0.6.1 beta, maintained and released by DoublOne Studios. This release fixes bugs.</p>
 				<ul>
-					<li>Updates the Linux interface to the Orion 0.6 design.</li>
-					<li>Searches opened in a new tab now switch to that results tab.</li>
+					<li>Print and Export as PDF work.</li>
+					<li>Downloads work when the download folder is missing, also in the Flatpak.</li>
+					<li>Local files (file: links) open in Orion instead of asking for another app.</li>
+					<li>PDFs show their file name as the tab title and are added to History once.</li>
+					<li>After pressing Enter in the address bar, the keyboard scrolls the page.</li>
+					<li>A new tab opened from the command bar in a space that is still loading is selected.</li>
+					<li>Site icons are no longer fetched from private-network addresses, unless the site itself is on one.</li>
 				</ul>
 			</description>
 		</release>
