@@ -1,5 +1,6 @@
 #include <src/crypto.h>
 
+#include <cstdio>
 #include <cstring>
 #include <iomanip>
 #include <sstream>
@@ -488,7 +489,7 @@ sha256_str(const std::string& input)
 
     char hash_hex[65];
     for (size_t i = 0; i < 32; ++i) {
-        sprintf(&hash_hex[i * 2], "%02x", hash[i]);
+        snprintf(&hash_hex[i * 2], 3, "%02x", hash[i]);
     }
     hash_hex[64] = '\0';
     return std::string(hash_hex);

@@ -3,6 +3,7 @@
 #include <ws2tcpip.h>
 #include <afunix.h>
 #include <stdio.h>
+#include <string.h>
 #include <io.h>
 
 static void ensureWinsockInit()
@@ -26,7 +27,11 @@ socketpair(int af, int type, int prot, int fd[2])
     if (server == -1) return -1;
     struct sockaddr_un addr = {0};
     addr.sun_family = AF_UNIX;
-    strcpy(addr.sun_path, temp_path);
+    if (strlen(temp_path) >= sizeof(addr.sun_path)) {
+        closesocket(server);
+        return -1;
+    }
+    memcpy(addr.sun_path, temp_path, strlen(temp_path) + 1);
     if (bind(server, (struct sockaddr*)&addr, sizeof(addr)) == -1) {
         closesocket(server);
         return -1;

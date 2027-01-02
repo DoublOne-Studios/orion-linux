@@ -2,6 +2,7 @@
 
 #include <iostream>
 #include <stdlib.h>
+#include <string.h>
 #include <gtk/gtk.h>
 #include <signal.h>
 #include <atomic>
@@ -49,7 +50,7 @@ iteration_cb(void* user_data)
 }
 
 static orion::Error
-init(int argc, char** argv, char** envp, int* exit_status)
+init(int argc, char** argv, int* exit_status)
 {
     bool debug_mode = false;
     for (int i = 1; i < argc; ++i) {
@@ -80,13 +81,19 @@ init(int argc, char** argv, char** envp, int* exit_status)
         orion::log_info("Debug mode: %s", debug_mode ? "true" : "false");
     }
     
+	// log_debug() is compiled out when NDEBUG is defined (release builds). Arguments can hold
+	// URLs (browsing data), so only the program name and option names are logged; positional
+	// arguments and option values are redacted. The environment is never logged: it can hold secrets.
 	orion::log_debug("CommandLine:");
 	for (int i = 0; i < argc; ++i) {
-		orion::log_debug("\t%s", argv[i]);
-	}
-	orion::log_debug("Environment:");
-	for (char** env = envp; *env != 0; ++env) {
-		orion::log_debug("\t%s", *env);
+		if (i == 0) {
+			orion::log_debug("\t%s", argv[i]);
+		} else if (argv[i][0] == '-') {
+			const char* eq = strchr(argv[i], '=');
+			orion::log_debug("\t%.*s%s", eq ? static_cast<int>(eq - argv[i]) : static_cast<int>(strlen(argv[i])), argv[i], eq ? "=<redacted>" : "");
+		} else {
+			orion::log_debug("\t<redacted>");
+		}
 	}
 
 #ifndef NDEBUG
@@ -100,7 +107,7 @@ init(int argc, char** argv, char** envp, int* exit_status)
     //flatpak specific migration to move existing dbs in wrong location
 #if defined(FLATPAK_BUILD) && FLATPAK_BUILD
     std::filesystem::path datadir = orion::get_data_directory_path(APPLICATION_COMMAND, {});
-    std::filesystem::path old_datadir = std::filesystem::path(std::getenv("HOME")) / ".var" / "app" / "com.kagi.Orion" / "data";
+    std::filesystem::path old_datadir = std::filesystem::path(g_get_home_dir()) / ".var" / "app" / "com.kagi.Orion" / "data";
 
     //checks whether new db exists, if not, checks for old db,
     //if old db exists first moves the wal and shm, then moves old db
@@ -305,10 +312,10 @@ check_object_leaks()
 }
 
 int
-main(int argc, char** argv, char** envp)
+main(int argc, char** argv)
 {
     int exit_status = 0;
-    orion::Error err = init(argc, argv, envp, &exit_status);
+    orion::Error err = init(argc, argv, &exit_status);
     if (err) {
         orion::log_error("unhandled error (%s): %s", err.code_name().c_str(), err.to_string().c_str());
         return EXIT_FAILURE;

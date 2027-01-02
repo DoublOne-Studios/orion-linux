@@ -33,7 +33,9 @@ ensure_parent_directories(const std::filesystem::path& file_path)
 static std::string
 app_directory_path(const char* app_id, const std::vector<std::string>& nodes = {}, bool create = true)
 {
-    std::filesystem::path appdir = std::filesystem::path(std::getenv("LOCALAPPDATA")) / app_id;
+    // shortcut: falls back to the working directory when LOCALAPPDATA is unset (practically never on Windows).
+    const char* local_app_data = std::getenv("LOCALAPPDATA");
+    std::filesystem::path appdir = std::filesystem::path(local_app_data ? local_app_data : ".") / app_id;
     
     if(create) std::filesystem::create_directories(appdir);
     for (auto node : nodes) {
